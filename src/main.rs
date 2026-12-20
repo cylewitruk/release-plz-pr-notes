@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 mod config;
 
+use config::Scope;
+
 /// Only these sections cross the boundary from Markdown to the release draft.
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 struct Notes {
@@ -254,16 +256,24 @@ fn main() -> Result<()> {
                 serde_json::to_string_pretty(&snapshot(repo, base, head)?)?
             );
         }
-        [cmd, file, input] if cmd == "prepare" => {
+        [cmd, rest @ ..] if cmd == "prepare" => {
+            let (scope, file, input) = match rest {
+                [file, input] => (Scope::Package, file, input),
+                [flag, file, input] if flag == "--shared" => (Scope::Shared, file, input),
+                _ => bail!("expected prepare [--shared] release-plz.toml snapshot.json"),
+            };
             let data = serde_json::from_slice(&fs::read(input)?)?;
-            print!("{}", config::prepare(&fs::read_to_string(file)?, &data)?);
+            print!(
+                "{}",
+                config::prepare(&fs::read_to_string(file)?, &data, scope)?
+            );
         }
         [cmd, input] if cmd == "verify" => {
             let data = serde_json::from_slice(&fs::read(input)?)?;
             config::verify(&data, &io::read_to_string(io::stdin())?)?;
         }
         _ => bail!(
-            "expected preview, snapshot OWNER/REPO BASE HEAD, prepare release-plz.toml snapshot.json or verify snapshot.json"
+            "expected preview, snapshot OWNER/REPO BASE HEAD, prepare [--shared] release-plz.toml snapshot.json or verify snapshot.json"
         ),
     }
     Ok(())

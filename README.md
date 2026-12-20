@@ -70,6 +70,18 @@ the same snapshot. Keep the publishing job unchanged.
   The two headings add prose only. A PR that touches no released package
   may be absent from every package's release.
 
+## Prereleases with one shared changelog
+
+Capture the snapshot from the last stable tag through the candidate commit.
+Use `prepare --shared release-plz.toml snapshot.json` when the snapshot
+includes commits from earlier prereleases. This inserts all reviewed notes
+once per generated changelog, even if release-plz only selects commits since
+the most recent prerelease. Ordinary change entries still cover that shorter
+range. Run `verify` with the same snapshot.
+
+Use the default `prepare` for separate package changelogs. Shared mode
+does no per-package filtering.
+
 ## Review and replay
 
 Keep the snapshot with the release run. Reuse it for retries at the same

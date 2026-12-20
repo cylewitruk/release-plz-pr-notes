@@ -69,19 +69,34 @@ pub fn verify(data: &Snapshot, diff: &str) -> Result<()> {
     Ok(())
 }
 
-/// Add a section only when the current package's changelog includes its commits.
+/// Select the notes that belong to a generated changelog.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Include notes only for commits selected by release-plz.
+    Package,
+    /// Include the entire snapshot once in a single shared changelog.
+    Shared,
+}
+
+/// Insert placeholders so Markdown never becomes template code.
 fn append_section(
     body: &mut String,
     processors: &mut Vec<Value>,
     title: &str,
     data: &Snapshot,
+    scope: Scope,
     note: fn(&Entry) -> &str,
 ) -> Result<()> {
     if data.entries.iter().all(|entry| note(entry).is_empty()) {
         return Ok(());
     }
 
-    body.push_str("{% set_global notes_started = false %}{% for item in commits %}");
+    match scope {
+        Scope::Package => {
+            body.push_str("{% set_global notes_started = false %}{% for item in commits %}")
+        }
+        Scope::Shared => writeln!(body, "\n### {title}")?,
+    }
     for entry in &data.entries {
         let text = note(entry);
         if text.is_empty() {
@@ -93,14 +108,17 @@ fn append_section(
             "invalid commit ID"
         );
         let marker = format!("RELEASE_NOTE_{}_{}", title.replace(' ', "_"), sha);
-        write!(
-            body,
-            r#"{{% if item.id == "{sha}" %}}{{% if not notes_started %}}
+        match scope {
+            Scope::Package => write!(
+                body,
+                r#"{{% if item.id == "{sha}" %}}{{% if not notes_started %}}
 ### {title}
 {{% set_global notes_started = true %}}{{% endif %}}
 {marker}
 {{% endif %}}"#
-        )?;
+            )?,
+            Scope::Shared => writeln!(body, "\n{marker}")?,
+        }
         // Interpolate PR content only after Tera has finished. Regex replacements
         // interpret dollar signs as capture references unless doubled.
         let mut processor = Table::new();
@@ -114,12 +132,14 @@ fn append_section(
         processor.insert("replace".into(), Value::String(markdown.replace('$', "$$")));
         processors.push(Value::Table(processor));
     }
-    body.push_str("{% endfor %}");
+    if scope == Scope::Package {
+        body.push_str("{% endfor %}");
+    }
     Ok(())
 }
 
 /// Keep the caller's config intact on disk. A run without notes is a byte-for-byte pass-through.
-pub fn prepare(config: &str, data: &Snapshot) -> Result<String> {
+pub fn prepare(config: &str, data: &Snapshot, scope: Scope) -> Result<String> {
     if data.entries.iter().all(|e| e.notes.is_empty()) {
         return Ok(config.to_owned());
     }
@@ -139,10 +159,19 @@ pub fn prepare(config: &str, data: &Snapshot) -> Result<String> {
         .or_insert(Value::Array(Vec::new()))
         .as_array_mut()
         .context("expected an array of postprocessors")?;
-    append_section(&mut body, processors, "Breaking changes", data, |e| {
-        &e.notes.breaking
-    })?;
-    append_section(&mut body, processors, "Upgrade notes", data, |e| {
+    // Keep a trailing Tera whitespace trim from consuming the heading separator.
+    if scope == Scope::Shared {
+        body.push_str("{# Shared notes #}");
+    }
+    append_section(
+        &mut body,
+        processors,
+        "Breaking changes",
+        data,
+        scope,
+        |e| &e.notes.breaking,
+    )?;
+    append_section(&mut body, processors, "Upgrade notes", data, scope, |e| {
         &e.notes.upgrade
     })?;
     changelog.insert("body".into(), Value::String(body));
