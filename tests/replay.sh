@@ -95,3 +95,28 @@ grep -qF 'Use `Widget`.' CHANGELOG.md
 grep -qF 'Keep `$1` and `{{ version }}`.' CHANGELOG.md
 grep -qF 'Check the example.' CHANGELOG.md
 if grep -qE 'EXCLUDED|RELEASE_NOTE_' CHANGELOG.md; then exit 1; fi
+
+# The stable draft must retain notes from before the RC even though
+# release-plz now sees only commits since that tag.
+release-plz set-version 0.2.0-rc.1
+git add CHANGELOG.md Cargo.toml Cargo.lock
+git commit -qm 'chore: release v0.2.0-rc.1'
+git tag v0.2.0-rc.1
+git clone -q --local . "$root/rc"
+echo 'pub struct Part;' >> src/lib.rs
+git commit -qam 'fix: expose part (#9)'
+jq --arg sha "$(git rev-parse HEAD)" '
+  .head = $sha | .entries += [{
+    sha: $sha, number: 9, docs: false, notes: {breaking:"", upgrade:"Use Part."}
+  }]' "$root/notes.json" > "$root/series.json"
+"$bin" prepare --shared release-plz.toml "$root/series.json" > "$root/shared.toml"
+release-plz update --config "$root/shared.toml" --registry-manifest-path "$root/rc/Cargo.toml"
+grep -qF '## [0.2.0-rc.2]' CHANGELOG.md
+release-plz set-version 0.2.0
+git diff -U0 -- CHANGELOG.md > "$root/stable.diff"
+"$bin" verify "$root/series.json" < "$root/stable.diff"
+grep -qF '+## [0.2.0]' "$root/stable.diff"
+grep -qF '## [0.2.0-rc.1]' CHANGELOG.md
+test "$(grep -c '^+### Upgrade notes$' "$root/stable.diff")" = 1
+test "$(grep -c '^+.*Check the example\.' "$root/stable.diff")" = 1
+test "$(grep -c '^+.*Use Part\.' "$root/stable.diff")" = 1

@@ -54,7 +54,10 @@ fn preserves_config_without_notes() {
     let data: Snapshot =
         serde_json::from_str(r#"{"repository":"o/r","base":"a","head":"b","entries":[]}"#).unwrap();
     let input = "# Project settings\n[workspace]\npr_draft = true\n";
-    assert_eq!(config::prepare(input, &data).unwrap(), input);
+    assert_eq!(
+        config::prepare(input, &data, Scope::Package).unwrap(),
+        input
+    );
 }
 
 /// User Markdown must stay out of executable templates and replacement syntax.
@@ -73,7 +76,8 @@ fn inserts_notes_as_data_and_preserves_existing_config() {
 body = "Existing body"
 commit_parsers = [{message="^docs", skip=true}]
 postprocessors = [{pattern="old", replace="new"}]"#;
-    let out: toml::Table = toml::from_str(&config::prepare(input, &data).unwrap()).unwrap();
+    let out: toml::Table =
+        toml::from_str(&config::prepare(input, &data, Scope::Package).unwrap()).unwrap();
     let cfg = &out["changelog"];
     let template = cfg["body"].as_str().unwrap();
     assert!(template.starts_with("Existing body"));
